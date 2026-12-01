@@ -111,3 +111,6 @@ out/
 
 # Local AI tool logs
 .ai-log/
+
+# Office lock files
+~$*
