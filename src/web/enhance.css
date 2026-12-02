@@ -297,6 +297,7 @@ body.applicant-page{
 .applicant-page .message.assistant .small-action[aria-pressed="true"]{border-color:var(--brand);background:var(--brand);color:#fff}
 .applicant-page .message.assistant>.small-action:last-child{border-color:#f3cdd3;background:var(--brand-50);color:var(--brand-600)}
 .applicant-page .message.assistant .follow-up .hint{font-size:11.5px;color:#1e7a50;animation:fx-fade .3s both}
+.applicant-page .message.assistant .follow-up .speak-hint{color:var(--muted)}
 
 /* Typing indicator (replaces plain "Đang tra cứu…" text) */
 .applicant-page #loading .typing{

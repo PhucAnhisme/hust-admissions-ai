@@ -209,6 +209,9 @@ def create_app(settings=None):
         )
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        elif not request.url.path.startswith("/assets/"):
+            # HTML pages carry the versioned asset URLs, so browsers must revalidate them after a deploy.
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     app.include_router(router, prefix="/api/v1")

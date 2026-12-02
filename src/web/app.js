@@ -205,6 +205,87 @@ function appendStructuredAnswer(box,data){
   if((sections.next_steps||[]).length){structured.append(node('h3','answer-section-title','Bước tiếp theo'));const list=node('ul','answer-next-steps');sections.next_steps.forEach(item=>list.append(node('li','',item)));structured.append(list);}
   box.append(structured);
 }
+// Reads answers aloud with the browser's built-in speech synthesis; the text never leaves the device.
+const speech={supported:'speechSynthesis' in window&&'SpeechSynthesisUtterance' in window,active:null};
+function vietnameseVoice(){
+  const rank=v=>(/natural|neural|online/i.test(v.name)?2:0)+(/google/i.test(v.name)?1:0);
+  return window.speechSynthesis.getVoices().filter(v=>/^vi([-_]|$)/i.test(v.lang)).sort((a,b)=>rank(b)-rank(a))[0]||null;
+}
+// Voices load asynchronously in Chromium; wait briefly for the list on first use.
+function loadVoices(){
+  if(window.speechSynthesis.getVoices().length)return Promise.resolve();
+  return new Promise(resolve=>{const t=setTimeout(resolve,1500);window.speechSynthesis.addEventListener('voiceschanged',()=>{clearTimeout(t);resolve();},{once:true});});
+}
+// Abbreviations that appear in HUST admissions answers, spoken in full so voices don't spell them out.
+const SPEECH_ABBREVIATIONS={
+  BGDĐT:'Bộ Giáo dục và Đào tạo',GDĐT:'Giáo dục và Đào tạo',ĐHBK:'Đại học Bách khoa',DHBK:'Đại học Bách khoa',HUST:'Bách khoa Hà Nội',
+  ĐHCQ:'đại học chính quy',ĐH:'đại học',THPT:'trung học phổ thông',XTTN:'xét tuyển tài năng',ĐGTD:'đánh giá tư duy',DGTD:'đánh giá tư duy',
+  ĐKXT:'đăng ký xét tuyển',HĐTS:'hội đồng tuyển sinh',CTĐT:'chương trình đào tạo',CTTN:'chương trình tài năng',TCHP:'tín chỉ học phí',
+  CNTT:'công nghệ thông tin',HSG:'học sinh giỏi',VLVH:'vừa làm vừa học',ĐTTX:'đào tạo từ xa',KHKT:'khoa học kỹ thuật',
+  TBC:'trung bình chung',STT:'số thứ tự',QĐ:'quyết định',
+};
+const SPEECH_ABBREVIATION_RE=new RegExp(`(?<![\\p{L}\\p{N}])(${Object.keys(SPEECH_ABBREVIATIONS).sort((a,b)=>b.length-a.length).join('|')})(?![\\p{L}\\p{N}])`,'gu');
+// Turns an answer into text that sounds natural when read aloud: no citation markers or links,
+// abbreviations and symbols spelled out, and clear sentence breaks for the voice to pause on.
+function speechText(data){
+  const s=data.answer_sections;
+  const steps=(s?.next_steps||[]).filter(Boolean);
+  const parts=s?[s.short_answer,...(s.conditions||[]),steps.length?'Bước tiếp theo: '+steps.join(', '):'']:[data.response];
+  const text=parts.filter(Boolean).join('. ');
+  if(!text.trim())return '';
+  return (text+'.')
+    .replace(/\[\d+\]/g,'').replace(/https?:\/\/\S+/g,'trang web chính thức')
+    // "(TCHP)" right after the spelled-out term would be read twice.
+    .replace(/\s*\((?:[A-ZĐ][A-ZĐ0-9]{1,7})\)/gu,'')
+    .replace(/(?<!\d)(\d{1,2})\/(\d{1,2})\/(\d{4})(?!\d)/g,'ngày $1 tháng $2 năm $3')
+    .replace(/(\d)\s*\/\s*(10|30|40|100|150)(?![\d.,]\d)/g,'$1 trên $2')
+    .replace(/(\d)\s*[–-]\s*(\d)/g,'$1 đến $2')
+    .replace(/\s*\/\s*(năm|tháng|học kỳ|kỳ|tín chỉ|người)/g,' mỗi $1')
+    .replace(/(?<=[\p{L}\p{N}])\s*\/\s*(?=[\p{L}\p{N}])/gu,' hoặc ')
+    .replace(/(?<![\p{L}\p{N}])K(\d{2})(?![\p{L}\p{N}])/gu,'khóa $1')
+    .replace(SPEECH_ABBREVIATION_RE,m=>SPEECH_ABBREVIATIONS[m])
+    .replace(/\s*%/g,' phần trăm').replace(/\s*&\s*/g,' và ').replace(/\s*≥\s*/g,' từ ').replace(/\s*≤\s*/g,' không quá ')
+    .replace(/\bv\.v\./g,'vân vân').replace(/\s*[·•]\s*/g,', ').replace(/;/g,'.')
+    .replace(/\s+([.,:!?])/g,'$1').replace(/([.,])(?:\s*[.,])+/g,'$1').replace(/\s+/g,' ').trim();
+}
+// Short utterances avoid Chromium cutting off long speech after ~15 seconds.
+function speechChunks(text){
+  const chunks=[];
+  text.split(/(?<=[.!?;])\s+/).filter(sentence=>/[\p{L}\p{N}]/u.test(sentence)).forEach(sentence=>{
+    while(sentence.length>220){const cut=Math.max(sentence.lastIndexOf(', ',220),sentence.lastIndexOf(' ',220));const at=cut>40?cut+1:220;chunks.push(sentence.slice(0,at).trim());sentence=sentence.slice(at);}
+    if(sentence.trim())chunks.push(sentence.trim());
+  });
+  return chunks;
+}
+function stopSpeaking(){
+  const active=speech.active;speech.active=null;
+  if(speech.supported)window.speechSynthesis.cancel();
+  if(active){active.button.textContent='Nghe';active.button.setAttribute('aria-pressed','false');}
+}
+function speechControl(data){
+  const button=node('button','small-action speak-action','Nghe');button.type='button';
+  button.setAttribute('aria-pressed','false');button.setAttribute('aria-label','Đọc to câu trả lời');
+  const status=node('span','hint speak-hint');status.setAttribute('role','status');
+  button.onclick=async()=>{
+    if(speech.active?.button===button){stopSpeaking();return;}
+    stopSpeaking();status.textContent='';
+    const text=speechText(data);if(!text)return;
+    await loadVoices();
+    const voice=vietnameseVoice();
+    if(!voice){status.textContent='Thiết bị chưa có giọng đọc tiếng Việt. Hãy thử Microsoft Edge, hoặc cài giọng tiếng Việt trong cài đặt ngôn ngữ của hệ điều hành.';return;}
+    const session={button};speech.active=session;
+    button.textContent='Dừng đọc';button.setAttribute('aria-pressed','true');
+    const chunks=speechChunks(text);
+    chunks.forEach((chunk,i)=>{
+      const u=new SpeechSynthesisUtterance(chunk);u.voice=voice;u.lang=voice.lang;u.rate=1;
+      if(i===chunks.length-1)u.onend=()=>{if(speech.active===session)stopSpeaking();};
+      u.onerror=e=>{if(speech.active!==session||e.error==='interrupted'||e.error==='canceled')return;stopSpeaking();status.textContent='Không đọc được câu trả lời. Vui lòng thử lại.';};
+      window.speechSynthesis.speak(u);
+    });
+  };
+  return [button,status];
+}
+if(speech.supported)window.addEventListener('pagehide',stopSpeaking);
 function addMessage(role, data, save=true) {
   const messageId=data.id==null?'':String(data.id);
   const turnId=data.turn_id==null?'':String(data.turn_id);
@@ -245,6 +326,12 @@ function addMessage(role, data, save=true) {
     box.append(node('div','meta',`${data.reason==='out_of_scope'?'Ngoài phạm vi tuyển sinh':(labels[data.kind] || 'HUST Admissions AI')}${data.mode ? ' · '+(data.mode==='llm'?'AI tổng hợp':'Tra cứu tài liệu') : ''}${data.cached?' · Đã lưu đệm':''}${data.scope ? ' · '+scopeLabel(data).replace(/^Phạm vi trả lời: /,'').replace(/\.$/,'') : ''}`));
     const originalQuestion=[...messages].reverse().find(m=>m.role==='user')?.response || '';
     if(data.request_id)box.append(feedbackControls(data));
+    if(speech.supported&&speechText(data)){
+      const [speakButton,speakStatus]=speechControl(data);
+      let row=box.querySelector(':scope>.feedback-block>.feedback-actions');
+      if(!row){const wrap=node('div','feedback-block');row=node('div','follow-up feedback-actions');wrap.append(row);box.append(wrap);}
+      row.prepend(speakButton);row.append(speakStatus);
+    }
     if(data.request_id&&data.reason!=='out_of_scope') {const b=node('button','small-action','Chuyển câu hỏi cho cán bộ');b.type='button';b.onclick=()=>openHandover(originalQuestion,data.response,data.sources||[]);box.append(b);}
   }
   $('messages').append(box);

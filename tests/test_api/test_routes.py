@@ -22,6 +22,18 @@ async def test_health(client):
 
 
 @pytest.mark.asyncio
+async def test_html_pages_revalidate_but_assets_stay_cacheable(client):
+    page = await client.get("/")
+    assert page.status_code == 200
+    assert page.headers["cache-control"] == "no-cache"
+    asset = await client.get("/assets/app.js")
+    assert asset.status_code == 200
+    assert "cache-control" not in asset.headers
+    api = await client.get("/api/v1/status")
+    assert api.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.asyncio
 async def test_chat_empty_message(client):
     response = await client.post("/api/v1/chat", json={"message": ""})
     assert response.status_code == 422  # Validation error
